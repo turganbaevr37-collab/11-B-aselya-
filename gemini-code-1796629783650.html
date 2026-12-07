@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>3D & AR Банка Fuze Tea Манго — Ромашка</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { margin: 0; overflow: hidden; background: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
+    canvas { display: block; touch-action: none; }
+    #ar-button {
+      position: fixed !important;
+      bottom: 20px !important;
+      left: 50% !important;
+      transform: translateX(-50%) !important;
+      width: auto !important;
+      padding: 12px 26px !important;
+      border-radius: 9999px !important;
+      background: #0f172a !important;
+      color: #ffffff !important;
+      font-weight: 600 !important;
+      font-size: 14px !important;
+      border: none !important;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25) !important;
+      cursor: pointer !important;
+      z-index: 50 !important;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+
+  <!-- Верхняя панель -->
+  <header class="fixed top-4 left-4 right-4 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="bg-white/90 backdrop-blur-md border border-slate-200 px-4 py-2.5 rounded-2xl shadow-sm pointer-events-auto">
+      <h1 class="text-sm font-bold text-slate-900">Fuze Tea • Манго и Ромашка • 3D / WebAR</h1>
+      <p class="text-xs text-slate-500">Вращайте сцену, настраивайте конденсат, масштаб и запуск в AR</p>
+    </div>
+
+    <div class="flex gap-2 pointer-events-auto">
+      <button id="btn-reset" class="bg-white/90 hover:bg-white border border-slate-200 text-slate-700 text-xs font-medium px-3.5 py-2 rounded-xl shadow-sm transition">
+        Сброс вида
+      </button>
+    </div>
+  </header>
+
+  <!-- Панель управления -->
+  <aside class="fixed top-20 left-4 z-20 w-64 bg-white/90 backdrop-blur-md border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+    <div class="text-xs font-semibold uppercase tracking-wider text-slate-400">Параметры банки</div>
+
+    <div>
+      <div class="flex justify-between text-xs text-slate-600 mb-1">
+        <span>Масштаб</span>
+        <span id="val-scale">1.00x</span>
+      </div>
+      <input id="ctrl-scale" type="range" min="0.4" max="2.2" step="0.02" value="1.0" class="w-full accent-slate-900">
+    </div>
+
+    <div>
+      <div class="flex justify-between text-xs text-slate-600 mb-1">
+        <span>Поворот (Y)</span>
+        <span id="val-rot">0°</span>
+      </div>
+      <input id="ctrl-rot" type="range" min="-180" max="180" step="1" value="0" class="w-full accent-slate-900">
+    </div>
+
+    <div>
+      <div class="flex justify-between text-xs text-slate-600 mb-1">
+        <span>Конденсат / капли</span>
+        <span id="val-cond">50%</span>
+      </div>
+      <input id="ctrl-cond" type="range" min="0" max="1" step="0.02" value="0.50" class="w-full accent-teal-600">
+    </div>
+
+    <div class="pt-2 border-t border-slate-200">
+      <label class="flex items-center justify-between text-xs text-slate-600 cursor-pointer">
+        <span>Плавное вращение</span>
+        <input id="auto-spin" type="checkbox" class="accent-slate-900 w-4 h-4">
+      </label>
+    </div>
+  </aside>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { ARButton } from 'three/addons/webxr/ARButton.js';
+
+    // 1. Сцена, камера, рендерер
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xf8fafc);
+
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.02, 50);
+    camera.position.set(0.22, 0.24, 0.48);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.xr.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    // Студийное окружение для металлических бликов алюминия
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+    // Кнопка WebXR AR
+    const arButton = ARButton.createButton(renderer, {
+      requiredFeatures: ['hit-test'],
+      optionalFeatures: ['dom-overlay'],
+      domOverlay: { root: document.body }
+    });
+    arButton.id = 'ar-button';
+    document.body.appendChild(arButton);
+
+    // 2. Свет и тень
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.5);
+    keyLight.position.set(0.6, 1.2, 0.8);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.bias = -0.0004;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x99f6e4, 0.75);
+    rimLight.position.set(-0.7, 0.6, -0.6);
+    scene.add(rimLight);
+
+    // 3. Генератор этикетки Fuze Tea «Манго — Ромашка»
+    function createFuzeTeaLabelTexture() {
+      const w = 2048;
+      const h = 1024;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+
+      // Бирюзово-мятный градиент фона
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+      bgGrad.addColorStop(0, '#0f766e');
+      bgGrad.addColorStop(0.55, '#14b8a6');
+      bgGrad.addColorStop(1, '#99f6e4');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Тёплая волна манго и ромашки в нижней части
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      ctx.lineTo(0, h * 0.62);
+      ctx.bezierCurveTo(w * 0.3, h * 0.50, w * 0.65, h * 0.76, w, h * 0.58);
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      const waveGrad = ctx.createLinearGradient(0, h * 0.55, w, h);
+      waveGrad.addColorStop(0, '#f59e0b');
+      waveGrad.addColorStop(1, '#fde68a');
+      ctx.fillStyle = waveGrad;
+      ctx.fill();
+
+      const cx = w * 0.5;
+
+      // Зелёный чайный лист сверху
+      ctx.save();
+      ctx.translate(cx, h * 0.16);
+      ctx.rotate(-0.22);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 62, 24, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#15803d';
+      ctx.fill();
+      ctx.strokeStyle = '#86efac';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.restore();
+
+      // Логотип fuzetea
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 108px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('fuzetea', cx, h * 0.31);
+
+      // Подпись вкуса
+      ctx.fillStyle = '#fef3c7';
+      ctx.font = '700 34px system-ui, -apple-system, sans-serif';
+      ctx.fillText('ЗЕЛЁНЫЙ ЧАЙ • МАНГО • РОМАШКА', cx, h * 0.42);
+
+      // Иллюстрация дольки спелого манго (слева от центра)
+      ctx.save();
+      ctx.translate(cx - 135, h * 0.64);
+      ctx.rotate(-0.25);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 88, 54, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#ea580c';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(8, 2, 70, 40, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fill();
+      ctx.restore();
+
+      // Иллюстрация цветка ромашки (справа от центра)
+      const camX = cx + 135;
+      const camY = h * 0.63;
+      for (let p = 0; p < 12; p++) {
+        ctx.save();
+        ctx.translate(camX, camY);
+        ctx.rotate((p * Math.PI * 2) / 12);
+        ctx.beginPath();
+        ctx.ellipse(0, -34, 12, 24, 0, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.beginPath();
+      ctx.arc(camX, camY, 18, 0, Math.PI * 2);
+      ctx.fillStyle = '#eab308';
+      ctx.fill();
+
+      // Объём 330 мл внизу
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '700 32px system-ui, -apple-system, sans-serif';
+      ctx.fillText('330 мл', cx, h * 0.87);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      return tex;
+    }
+
+    // 4. Сетка привязки и плоскость тени
+    const gridHelper = new THREE.GridHelper(1.2, 24, 0x94a3b8, 0xe2e8f0);
+    scene.add(gridHelper);
+
+    const shadowPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.5, 1.5),
+      new THREE.ShadowMaterial({ opacity: 0.18 })
+    );
+    shadowPlane.rotation.x = -Math.PI / 2;
+    shadowPlane.position.y = 0.0005;
+    shadowPlane.receiveShadow = true;
+    scene.add(shadowPlane);
+
+    // 5. Группа алюминиевой банки 330 мл (~11.5 см высотой)
+    const canRoot = new THREE.Group();
+    scene.add(canRoot);
+
+    const canBodyGroup = new THREE.Group();
+    canRoot.add(canBodyGroup);
+
+    const canProfile = [
+      new THREE.Vector2(0.0001, 0.000),
+      new THREE.Vector2(0.028, 0.000),
+      new THREE.Vector2(0.032, 0.004),
+      new THREE.Vector2(0.033, 0.010),
+      new THREE.Vector2(0.033, 0.098),
+      new THREE.Vector2(0.0275, 0.109),
+      new THREE.Vector2(0.0285, 0.113),
+      new THREE.Vector2(0.0265, 0.115),
+      new THREE.Vector2(0.0001, 0.115)
+    ];
+
+    const canGeo = new THREE.LatheGeometry(canProfile, 96);
+    const posAttr = canGeo.attributes.position;
+    const uvAttr = canGeo.attributes.uv;
+    for (let i = 0; i < posAttr.count; i++) {
+      const y = posAttr.getY(i);
+      const u = uvAttr.getX(i);
+      const v = THREE.MathUtils.clamp((y - 0.012) / (0.096 - 0.012), 0, 1);
+      uvAttr.setXY(i, u, v);
+    }
+
+    const labelTexture = createFuzeTeaLabelTexture();
+    const canMat = new THREE.MeshPhysicalMaterial({
+      map: labelTexture,
+      metalness: 0.32,
+      roughness: 0.24,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.14
+    });
+
+    const canMesh = new THREE.Mesh(canGeo, canMat);
+    canMesh.castShadow = true;
+    canMesh.receiveShadow = true;
+    canMesh.rotation.y = -Math.PI / 2;
+    canBodyGroup.add(canMesh);
+
+    // Крышка и ключ открывания
+    const alumMat = new THREE.MeshStandardMaterial({
+      color: 0xdbe2ea,
+      metalness: 0.92,
+      roughness: 0.18
+    });
+
+    const lidRim = new THREE.Mesh(new THREE.TorusGeometry(0.0265, 0.0016, 16, 64), alumMat);
+    lidRim.rotation.x = Math.PI / 2;
+    lidRim.position.y = 0.1145;
+    canBodyGroup.add(lidRim);
+
+    const pullTab = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.0012, 0.018), alumMat);
+    pullTab.position.set(0, 0.1162, -0.005);
+    canBodyGroup.add(pullTab);
+
+    // Капли конденсата
+    const dropGeo = new THREE.SphereGeometry(0.0014, 10, 10);
+    dropGeo.scale(1.0, 1.35, 0.65);
+    const dropMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.05,
+      metalness: 0.0,
+      transmission: 0.85,
+      transparent: true,
+      opacity: 0.78,
+      ior: 1.333
+    });
+
+    const dropCount = 360;
+    const droplets = new THREE.InstancedMesh(dropGeo, dropMat, dropCount);
+    const dummy = new THREE.Object3D();
+    const dropSeeds = [];
+
+    for (let i = 0; i < dropCount; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const y = 0.015 + Math.random() * 0.082;
+      const r = 0.0334;
+      const s
